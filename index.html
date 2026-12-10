@@ -1416,10 +1416,15 @@
         };
 
         window.firebaseSaveData = async (uid, data) => {
-            if(!db) return;
+            if (!db) return;
             try {
-                await setDoc(doc(db, "usuarios", uid), data);
-            } catch(e) { console.error("Erro ao salvar na nuvem:", e); }
+                // Remove campos undefined/NaN que fazem o Firestore rejeitar o salvamento inteiro
+                const payloadLimpo = JSON.parse(JSON.stringify(data));
+                await setDoc(doc(db, "usuarios", uid), payloadLimpo);
+            } catch (e) {
+                console.error("Erro ao salvar na nuvem:", e);
+                alert("⚠️ Atenção: seus dados foram salvos neste navegador, mas falharam ao sincronizar com a nuvem (" + e.message + "). Exporte um backup JSON em Configurações por segurança.");
+            }
         };
 
         if(auth) {
@@ -2757,18 +2762,22 @@ metaAnual = d.metaAnual || parseInt(localStorage.getItem('meta_questoes')) || 10
         }
 
         window.syncToCloud = function() {
-            localStorage.setItem('estudos_med', JSON.stringify(listaEstudos));
-            localStorage.setItem('config_alg', JSON.stringify(configAlgoritmo));
-            localStorage.setItem('agenda_provas', JSON.stringify(agendaProvas));
-            localStorage.setItem('cronograma_internato', JSON.stringify(cronogramaInternato));
-            localStorage.setItem('grades_semanais_internato', JSON.stringify(gradesSemanaisStore));
-            localStorage.setItem('crono_semanas_store', JSON.stringify(cronogramaSemanasStore));
-            localStorage.setItem('backlog_adiados', JSON.stringify(backlogAdiados));
-            localStorage.setItem('pomodoro_diario', JSON.stringify(pomodoroDiario));
-            localStorage.setItem('incidencia_notas', JSON.stringify(notasIncidencia));
-            localStorage.setItem('simulados_med', JSON.stringify(listaSimulados));
-localStorage.setItem('mural_pegadinhas', JSON.stringify(muralPegadinhas)); // <-- LINHA ADICIONADA 1
-            localStorage.setItem('meta_questoes', metaAnual);
+            try {
+                localStorage.setItem('estudos_med', JSON.stringify(listaEstudos));
+                localStorage.setItem('config_alg', JSON.stringify(configAlgoritmo));
+                localStorage.setItem('agenda_provas', JSON.stringify(agendaProvas));
+                localStorage.setItem('cronograma_internato', JSON.stringify(cronogramaInternato));
+                localStorage.setItem('grades_semanais_internato', JSON.stringify(gradesSemanaisStore));
+                localStorage.setItem('crono_semanas_store', JSON.stringify(cronogramaSemanasStore));
+                localStorage.setItem('backlog_adiados', JSON.stringify(backlogAdiados));
+                localStorage.setItem('pomodoro_diario', JSON.stringify(pomodoroDiario));
+                localStorage.setItem('incidencia_notas', JSON.stringify(notasIncidencia));
+                localStorage.setItem('simulados_med', JSON.stringify(listaSimulados));
+                localStorage.setItem('mural_pegadinhas', JSON.stringify(muralPegadinhas));
+                localStorage.setItem('meta_questoes', metaAnual);
+            } catch (errLocal) {
+                console.warn("Falha no localStorage (prosseguindo com nuvem):", errLocal);
+            }
 
             const dataToSave = {
                 estudos: listaEstudos, config: configAlgoritmo, provas: agendaProvas,
@@ -2778,11 +2787,10 @@ localStorage.setItem('mural_pegadinhas', JSON.stringify(muralPegadinhas)); // <-
                 pegadinhas: muralPegadinhas,
                 metaAnual: metaAnual
             };
-            if(window.firebaseSaveData && window.currentUserUid) {
+            if (window.firebaseSaveData && window.currentUserUid) {
                 window.firebaseSaveData(window.currentUserUid, dataToSave);
             }
         };
-
         // ------------------------------------------------------------------
         // CASCATAS DINÂMICAS E RASTREIO
         // ------------------------------------------------------------------
@@ -3039,47 +3047,78 @@ item.totalRevisoes = (item.totalRevisoes || 1) + 1;                }
 
         function salvarNovoEstudo(e) {
             e.preventDefault();
-            let macro = document.getElementById("reg_macro").value;
-            let esp = document.getElementById("reg_esp").value;
-            let selSub = document.getElementById("reg_subtema");
-            let temaNome = selSub.value;
-            let peso = parseInt(selSub.options[selSub.selectedIndex].getAttribute("data-peso"));
-            let dataEstudo = document.getElementById("reg_data").value;
-            let tempo = parseInt(document.getElementById("reg_tempo").value);
-            let percepcao = document.getElementById("reg_dificuldade").value;
-            let energia = document.getElementById("reg_energia").value;
-            let fezQ = document.getElementById("checkFezQuestoes").checked;
+            try {
+                let macro = document.getElementById("reg_macro").value;
+                let esp = document.getElementById("reg_esp").value;
+                let selSub = document.getElementById("reg_subtema");
+                let temaNome = selSub.value;
 
-            let item = { id: Date.now(), macroArea: macro, especialidade: esp, tema: temaNome, peso: peso, easeFactor: 2.5, fase: 1, historico: [] };
+                if (!macro || !esp || !temaNome) {
+                    return alert("Selecione Macro-Área, Especialidade e Subtema antes de salvar.");
+                }
 
-            if (fezQ) {
-                let feitas = parseInt(document.getElementById("reg_feitas").value) || 0;
-                let acertos = parseInt(document.getElementById("reg_acertos").value) || 0;
-                processarRevisaoFSRS(item, dataEstudo, feitas, acertos, percepcao, false);
-                item.fase = 1; // Primeira revisão agendada pelo FSRS
-                item.historico.push({ fase: "Teoria + Questões", tempo, feitas, acertos, percepcao, energia, data: dataEstudo });
-            } else {
-                item.fase = 0.5;
-                let d = new Date(dataEstudo + 'T00:00:00');
-                d.setDate(d.getDate() + 1);
-                item.proximaData = hojeLocal(d);
-                item.historico.push({ fase: "Apenas Teoria", tempo, feitas: 0, acertos: 0, percepcao, energia, data: dataEstudo });
+                let optSelecionada = selSub.options[selSub.selectedIndex];
+                let pesoAttr = optSelecionada ? parseInt(optSelecionada.getAttribute("data-peso"), 10) : 3;
+                let peso = Number.isFinite(pesoAttr) ? pesoAttr : 3;
+
+                let dataEstudo = document.getElementById("reg_data").value || hojeLocal();
+                let tempo = parseInt(document.getElementById("reg_tempo").value, 10) || 30;
+                let percepcao = document.getElementById("reg_dificuldade").value || "medio";
+                let energia = document.getElementById("reg_energia").value || "media";
+                let fezQ = document.getElementById("checkFezQuestoes").checked;
+
+                let item = {
+                    id: Date.now(),
+                    macroArea: macro,
+                    especialidade: esp,
+                    tema: temaNome,
+                    peso: peso,
+                    easeFactor: 2.5,
+                    fase: 1,
+                    historico: []
+                };
+
+                if (fezQ) {
+                    let feitas = parseInt(document.getElementById("reg_feitas").value, 10) || 0;
+                    let acertos = parseInt(document.getElementById("reg_acertos").value, 10) || 0;
+                    if (acertos > feitas) return alert("O número de acertos não pode ser maior que o de questões feitas.");
+
+                    try {
+                        processarRevisaoFSRS(item, dataEstudo, feitas, acertos, percepcao, false);
+                    } catch (errFsrs) {
+                        console.warn("Fallback FSRS acionado:", errFsrs);
+                        let d = new Date(dataEstudo + 'T00:00:00');
+                        d.setDate(d.getDate() + 1);
+                        item.proximaData = hojeLocal(d);
+                    }
+                    item.fase = 1;
+                    item.historico.push({ fase: "Teoria + Questões", tempo, feitas, acertos, percepcao, energia, data: dataEstudo });
+                } else {
+                    item.fase = 0.5;
+                    let d = new Date(dataEstudo + 'T00:00:00');
+                    d.setDate(d.getDate() + 1);
+                    item.proximaData = hojeLocal(d);
+                    item.historico.push({ fase: "Apenas Teoria", tempo, feitas: 0, acertos: 0, percepcao, energia, data: dataEstudo });
+                }
+
+                listaEstudos.push(item);
+                salvarEAtualizar();
+
+                document.getElementById("formEstudo").reset();
+                document.getElementById('reg_data').value = hojeLocal();
+                document.getElementById("checkFezQuestoes").checked = true;
+                toggleQuestoesForm();
+
+                document.getElementById("reg_esp").innerHTML = '<option value="">Selecione Macro...</option>';
+                document.getElementById("reg_esp").disabled = true;
+                document.getElementById("reg_subtema").innerHTML = '<option value="">Selecione Especialidade...</option>';
+                document.getElementById("reg_subtema").disabled = true;
+
+                alert("Estudo Registrado com Sucesso! Card FSRS inicializado.");
+            } catch (err) {
+                console.error("Erro ao registrar estudo:", err);
+                alert("Erro ao salvar estudo: " + err.message);
             }
-
-            listaEstudos.push(item);
-            
-            salvarEAtualizar(); 
-            document.getElementById("formEstudo").reset(); 
-            document.getElementById('reg_data').value = hojeLocal();
-            document.getElementById("checkFezQuestoes").checked = true; toggleQuestoesForm();
-            
-            document.getElementById("reg_esp").innerHTML = '<option value="">Selecione Macro...</option>';
-            document.getElementById("reg_esp").disabled = true;
-            document.getElementById("reg_subtema").innerHTML = '<option value="">Selecione Especialidade...</option>';
-            document.getElementById("reg_subtema").disabled = true;
-
-            renderizarTabela();
-            alert("Estudo Registrado com Sucesso! Card FSRS inicializado.");
         }
 
         function getFatorPeso(peso) {
